@@ -3,12 +3,21 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId} {
+      // Anyone can read user profile data
       allow read: if true;
+      // Only the authenticated user can write to their own profile
       allow write: if request.auth != null && request.auth.uid == userId;
       
       match /links/{linkId} {
+        // Anyone can read links
         allow read: if true;
+        
+        // Only the owner can create, update, or delete links
         allow write: if request.auth != null && request.auth.uid == userId;
+        
+        // Anyone can increment the clickCount exactly by 1 (Click Tracking)
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clickCount']) 
+                      && request.resource.data.clickCount == resource.data.clickCount + 1;
       }
     }
   }
