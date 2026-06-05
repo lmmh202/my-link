@@ -96,7 +96,7 @@ export default function PublicProfilePage({ params }: PageProps) {
 
         // 3. Set up real-time listener for the user's links
         const linksCol = collection(db, "users", userId, "links");
-        const linksQuery = query(linksCol, orderBy("createdAt", "desc"));
+        const linksQuery = query(linksCol, orderBy("order", "asc"));
 
         const unsubscribeLinks = onSnapshot(
           linksQuery,
