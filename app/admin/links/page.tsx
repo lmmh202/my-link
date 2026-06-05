@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
 import {
@@ -14,7 +14,28 @@ import {
   orderBy,
   serverTimestamp,
   setDoc,
+  writeBatch,
 } from "firebase/firestore";
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  DragOverlay,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   Plus,
   Trash2,
@@ -28,6 +49,7 @@ import {
   ChevronRight,
   User as UserIcon,
   Copy,
+  GripVertical,
 } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -45,6 +67,7 @@ interface LinkItem {
   targetUrl: string;
   clickCount: number;
   createdAt?: any;
+  order: number;
 }
 
 interface UserProfile {
@@ -53,6 +76,227 @@ interface UserProfile {
   bioText: string;
   profileImageUrl: string;
   username: string;
+}
+
+// Sortable link card component
+function SortableLinkCard({
+  link,
+  isEditing,
+  isDeleting,
+  editTitleInput,
+  editUrlInput,
+  editError,
+  savingId,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onDeleteLink,
+  onEditTitleChange,
+  onEditUrlChange,
+}: {
+  link: LinkItem;
+  isEditing: boolean;
+  isDeleting: boolean;
+  editTitleInput: string;
+  editUrlInput: string;
+  editError: string | null;
+  savingId: string | null;
+  onStartEdit: (link: LinkItem) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: (id: string) => void;
+  onDeleteLink: (id: string) => void;
+  onEditTitleChange: (val: string) => void;
+  onEditUrlChange: (val: string) => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: link.id });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <Card
+      ref={setNodeRef}
+      style={style}
+      className={`group relative bg-zinc-900/60 backdrop-blur-xl border rounded-2xl p-5 shadow-sm transition-all duration-300 text-zinc-100 ring-0 ${
+        isDragging
+          ? "opacity-50 scale-[1.02] shadow-xl border-emerald-500/30 z-50"
+          : isEditing
+            ? "border-emerald-500/50 ring-1 ring-emerald-500/20"
+            : "border-zinc-800/80 hover:border-zinc-700/60 hover:shadow-md hover:-translate-y-0.5"
+      }`}
+    >
+      {isEditing ? (
+        /* Inline Edit Mode */
+        <div className="space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+            <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              링크 편집 중
+            </span>
+            <Button
+              onClick={onCancelEdit}
+              variant="ghost"
+              size="icon"
+              className="p-1 w-6 h-6 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div className="space-y-1.5">
+              <Label className="text-[10px] font-semibold text-zinc-400">제목</Label>
+              <Input
+                type="text"
+                value={editTitleInput}
+                onChange={(e) => onEditTitleChange(e.target.value)}
+                className="w-full h-10 px-3.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/50 animate-none"
+                placeholder="링크 제목"
+                disabled={savingId === link.id}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-[10px] font-semibold text-zinc-400">URL</Label>
+              <Input
+                type="text"
+                value={editUrlInput}
+                onChange={(e) => onEditUrlChange(e.target.value)}
+                className="w-full h-10 px-3.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/50 animate-none"
+                placeholder="https://..."
+                disabled={savingId === link.id}
+              />
+            </div>
+          </div>
+
+          {editError && (
+            <Alert variant="destructive" className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/20 rounded-lg p-2.5 text-rose-400 text-xs leading-none">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <AlertDescription>{editError}</AlertDescription>
+            </Alert>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              onClick={onCancelEdit}
+              variant="outline"
+              className="h-8 px-3 rounded-lg bg-zinc-800 text-zinc-300 text-xs font-semibold hover:bg-zinc-700 hover:text-white transition-colors border-zinc-700"
+              disabled={savingId === link.id}
+            >
+              취소
+            </Button>
+            <Button
+              type="button"
+              onClick={() => onSaveEdit(link.id)}
+              className="h-8 px-3 rounded-lg bg-emerald-500 text-zinc-950 hover:text-zinc-950 text-xs font-bold hover:bg-emerald-400 transition-colors flex items-center gap-1.5 border-none"
+              disabled={savingId === link.id}
+            >
+              {savingId === link.id ? (
+                <Spinner className="w-3 h-3 text-zinc-950" />
+              ) : (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>저장</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        /* Display Mode */
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 overflow-hidden">
+            {/* Drag Handle */}
+            <button
+              {...attributes}
+              {...listeners}
+              className="touch-none p-1 -ml-1 rounded-lg text-zinc-600 hover:text-zinc-400 hover:bg-zinc-800/50 cursor-grab active:cursor-grabbing transition-colors shrink-0"
+              title="드래그하여 순서 변경"
+            >
+              <GripVertical className="w-4 h-4" />
+            </button>
+
+            {/* Left Decorative Link Icon */}
+            <div className="w-10 h-10 rounded-xl bg-zinc-950 flex items-center justify-center border border-zinc-800/80 group-hover:border-zinc-700/80 transition-all shrink-0">
+              <Link2 className="w-4 h-4 text-emerald-400/80 group-hover:text-emerald-400 transition-colors" />
+            </div>
+
+            <div className="overflow-hidden space-y-1.5 text-left">
+              <h4 className="font-bold text-sm text-zinc-200 group-hover:text-white transition-colors truncate">
+                {link.linkTitle}
+              </h4>
+              <p className="text-[11px] text-zinc-500 group-hover:text-zinc-400 transition-colors truncate flex items-center gap-1">
+                {link.targetUrl}
+                <ChevronRight className="w-3 h-3 text-zinc-600" />
+              </p>
+              
+              {/* Click stats badge */}
+              <Badge variant="outline" className="inline-flex items-center gap-1 px-1.5 py-0.5 h-auto rounded bg-zinc-850 text-[10px] text-zinc-400 border border-zinc-800 font-medium hover:bg-zinc-850">
+                <span>클릭 수:</span>
+                <span className="text-emerald-400 font-bold">{link.clickCount || 0}</span>
+              </Badge>
+            </div>
+          </div>
+
+          {/* Right Buttons Actions */}
+          <div className="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100 transition-opacity">
+            {/* Visit Link */}
+            <Button
+              asChild
+              variant="ghost"
+              size="icon"
+              className="p-2 w-9 h-9 rounded-lg text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/50 transition-colors"
+              title="링크 열기"
+            >
+              <a
+                href={link.targetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            </Button>
+            
+            {/* Edit Link */}
+            <Button
+              onClick={() => onStartEdit(link)}
+              variant="ghost"
+              size="icon"
+              className="p-2 w-9 h-9 rounded-lg text-zinc-500 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+              title="링크 수정"
+            >
+              <Edit3 className="w-4 h-4" />
+            </Button>
+
+            {/* Delete Link */}
+            <Button
+              onClick={() => onDeleteLink(link.id)}
+              disabled={isDeleting}
+              variant="ghost"
+              size="icon"
+              className="p-2 w-9 h-9 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors disabled:opacity-50"
+              title="링크 삭제"
+            >
+              {isDeleting ? (
+                <Spinner className="w-4 h-4 text-rose-400" />
+              ) : (
+                <Trash2 className="w-4 h-4" />
+              )}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
 }
 
 export default function AdminLinksPage() {
@@ -76,6 +320,11 @@ export default function AdminLinksPage() {
   const [editError, setEditError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Drag and drop states
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
+  const migrationDone = useRef(false);
 
   const [origin, setOrigin] = useState("mylink.com");
 
@@ -131,18 +380,42 @@ export default function AdminLinksPage() {
     if (!user) return;
 
     const colRef = collection(db, "users", user.uid, "links");
-    const q = query(colRef, orderBy("createdAt", "desc"));
+    const q = query(colRef, orderBy("order", "asc"));
 
     const unsubscribe = onSnapshot(
       q,
-      (snapshot) => {
+      async (snapshot) => {
         const items: LinkItem[] = [];
-        snapshot.forEach((doc) => {
+        snapshot.forEach((d) => {
           items.push({
-            id: doc.id,
-            ...doc.data(),
+            id: d.id,
+            ...d.data(),
           } as LinkItem);
         });
+
+        // Auto-migrate: assign order field to legacy links that don't have one
+        const needsMigration = items.some((item) => item.order === undefined || item.order === null);
+        if (needsMigration && !migrationDone.current) {
+          migrationDone.current = true;
+          // Sort by createdAt desc (same as old ordering) then assign order 0,1,2,...
+          const sorted = [...items].sort((a, b) => {
+            const aTime = a.createdAt?.toMillis?.() || 0;
+            const bTime = b.createdAt?.toMillis?.() || 0;
+            return bTime - aTime;
+          });
+          const batch = writeBatch(db);
+          sorted.forEach((item, index) => {
+            const docRef = doc(db, "users", user.uid, "links", item.id);
+            batch.update(docRef, { order: index });
+          });
+          try {
+            await batch.commit();
+          } catch (err) {
+            console.error("Migration failed:", err);
+          }
+          return; // onSnapshot will fire again with updated data
+        }
+
         setLinks(items);
         setLoading(false);
       },
@@ -154,6 +427,48 @@ export default function AdminLinksPage() {
 
     return () => unsubscribe();
   }, [user]);
+
+  // DnD Sensors
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  // Drag start handler
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveId(event.active.id as string);
+  };
+
+  // Drag end handler - reorder and save to Firestore
+  const handleDragEnd = async (event: DragEndEvent) => {
+    setActiveId(null);
+    const { active, over } = event;
+
+    if (!over || active.id === over.id || !user) return;
+
+    const oldIndex = links.findIndex((l) => l.id === active.id);
+    const newIndex = links.findIndex((l) => l.id === over.id);
+
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const reordered = arrayMove(links, oldIndex, newIndex);
+    setLinks(reordered); // Optimistic update
+
+    setReordering(true);
+    try {
+      const batch = writeBatch(db);
+      reordered.forEach((link, index) => {
+        const docRef = doc(db, "users", user.uid, "links", link.id);
+        batch.update(docRef, { order: index });
+      });
+      await batch.commit();
+    } catch (err) {
+      console.error("Error saving link order:", err);
+    } finally {
+      setReordering(false);
+    }
+  };
 
   // Helper to validate and format URL
   const formatAndValidateUrl = (url: string): string => {
@@ -206,6 +521,7 @@ export default function AdminLinksPage() {
         linkTitle: title,
         targetUrl: url,
         clickCount: 0,
+        order: links.length,
         createdAt: serverTimestamp(),
       });
 
@@ -495,13 +811,19 @@ export default function AdminLinksPage() {
         {/* Right Column: Links List */}
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between mb-1.5">
-            <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+             <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
               <span className="w-1.5 h-4 rounded bg-teal-400" />
               나의 링크 목록
               {links.length > 0 && (
                 <Badge variant="secondary" className="text-xs bg-zinc-800 text-zinc-400 px-2.5 py-0.5 h-auto rounded-full font-medium ml-1 hover:bg-zinc-800">
                   {links.length}개
                 </Badge>
+              )}
+              {reordering && (
+                <span className="flex items-center gap-1.5 ml-2">
+                  <Spinner className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-[10px] text-emerald-400 font-medium">순서 저장 중...</span>
+                </span>
               )}
             </h2>
           </div>
@@ -525,176 +847,63 @@ export default function AdminLinksPage() {
               </div>
             </Card>
           ) : (
-            /* Link Cards List */
-            <div className="space-y-3.5">
-              {links.map((link) => {
-                const isEditing = editingId === link.id;
-                const isDeleting = deletingId === link.id;
+            /* Link Cards List with Drag and Drop */
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragEnd={handleDragEnd}
+            >
+              <SortableContext
+                items={links.map((l) => l.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="space-y-3.5">
+                  {links.map((link) => (
+                    <SortableLinkCard
+                      key={link.id}
+                      link={link}
+                      isEditing={editingId === link.id}
+                      isDeleting={deletingId === link.id}
+                      editTitleInput={editTitleInput}
+                      editUrlInput={editUrlInput}
+                      editError={editError}
+                      savingId={savingId}
+                      onStartEdit={handleStartEdit}
+                      onCancelEdit={handleCancelEdit}
+                      onSaveEdit={handleSaveEdit}
+                      onDeleteLink={handleDeleteLink}
+                      onEditTitleChange={setEditTitleInput}
+                      onEditUrlChange={setEditUrlInput}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
 
-                return (
-                  <Card
-                    key={link.id}
-                    className={`group relative bg-zinc-900/60 backdrop-blur-xl border rounded-2xl p-5 shadow-sm transition-all duration-300 text-zinc-100 ring-0 ${
-                      isEditing
-                        ? "border-emerald-500/50 ring-1 ring-emerald-500/20"
-                        : "border-zinc-800/80 hover:border-zinc-700/60 hover:shadow-md hover:-translate-y-0.5"
-                    }`}
-                  >
-                    {isEditing ? (
-                      /* Inline Edit Mode */
-                      <div className="space-y-4">
-                        <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-                          <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            링크 편집 중
-                          </span>
-                          <Button
-                            onClick={handleCancelEdit}
-                            variant="ghost"
-                            size="icon"
-                            className="p-1 w-6 h-6 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-                          >
-                            <X className="w-4 h-4" />
-                          </Button>
+              {/* Drag Overlay - shows preview of dragged item */}
+              <DragOverlay>
+                {activeId ? (() => {
+                  const activeLink = links.find((l) => l.id === activeId);
+                  if (!activeLink) return null;
+                  return (
+                    <Card className="bg-zinc-900/90 backdrop-blur-xl border border-emerald-500/40 rounded-2xl p-5 shadow-2xl shadow-emerald-500/10 text-zinc-100 ring-0 rotate-1 scale-105">
+                      <div className="flex items-center gap-3.5 overflow-hidden">
+                        <div className="p-1 rounded-lg text-emerald-400 shrink-0">
+                          <GripVertical className="w-4 h-4" />
                         </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                          <div className="space-y-1.5">
-                            <Label className="text-[10px] font-semibold text-zinc-400">제목</Label>
-                            <Input
-                              type="text"
-                              value={editTitleInput}
-                              onChange={(e) => setEditTitleInput(e.target.value)}
-                              className="w-full h-10 px-3.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/50 animate-none"
-                              placeholder="링크 제목"
-                              disabled={savingId === link.id}
-                            />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label className="text-[10px] font-semibold text-zinc-400">URL</Label>
-                            <Input
-                              type="text"
-                              value={editUrlInput}
-                              onChange={(e) => setEditUrlInput(e.target.value)}
-                              className="w-full h-10 px-3.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/50 animate-none"
-                              placeholder="https://..."
-                              disabled={savingId === link.id}
-                            />
-                          </div>
+                        <div className="w-10 h-10 rounded-xl bg-zinc-950 flex items-center justify-center border border-zinc-800/80 shrink-0">
+                          <Link2 className="w-4 h-4 text-emerald-400" />
                         </div>
-
-                        {editError && (
-                          <Alert variant="destructive" className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/20 rounded-lg p-2.5 text-rose-400 text-xs leading-none">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            <AlertDescription>{editError}</AlertDescription>
-                          </Alert>
-                        )}
-
-                        <div className="flex justify-end gap-2 pt-1">
-                          <Button
-                            type="button"
-                            onClick={handleCancelEdit}
-                            variant="outline"
-                            className="h-8 px-3 rounded-lg bg-zinc-800 text-zinc-300 text-xs font-semibold hover:bg-zinc-700 hover:text-white transition-colors border-zinc-700"
-                            disabled={savingId === link.id}
-                          >
-                            취소
-                          </Button>
-                          <Button
-                            type="button"
-                            onClick={() => handleSaveEdit(link.id)}
-                            className="h-8 px-3 rounded-lg bg-emerald-500 text-zinc-950 hover:text-zinc-950 text-xs font-bold hover:bg-emerald-400 transition-colors flex items-center gap-1.5 border-none"
-                            disabled={savingId === link.id}
-                          >
-                            {savingId === link.id ? (
-                              <Spinner className="w-3 h-3 text-zinc-950" />
-                            ) : (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>저장</span>
-                              </>
-                            )}
-                          </Button>
+                        <div className="overflow-hidden text-left">
+                          <h4 className="font-bold text-sm text-white truncate">{activeLink.linkTitle}</h4>
+                          <p className="text-[11px] text-zinc-400 truncate">{activeLink.targetUrl}</p>
                         </div>
                       </div>
-                    ) : (
-                      /* Display Mode */
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3.5 overflow-hidden">
-                          {/* Left Decorative Link Icon */}
-                          <div className="w-10 h-10 rounded-xl bg-zinc-950 flex items-center justify-center border border-zinc-800/80 group-hover:border-zinc-700/80 transition-all shrink-0">
-                            <Link2 className="w-4 h-4 text-emerald-400/80 group-hover:text-emerald-400 transition-colors" />
-                          </div>
-
-                          <div className="overflow-hidden space-y-1.5 text-left">
-                            <h4 className="font-bold text-sm text-zinc-200 group-hover:text-white transition-colors truncate">
-                              {link.linkTitle}
-                            </h4>
-                            <p className="text-[11px] text-zinc-500 group-hover:text-zinc-400 transition-colors truncate flex items-center gap-1">
-                              {link.targetUrl}
-                              <ChevronRight className="w-3 h-3 text-zinc-600" />
-                            </p>
-                            
-                            {/* Click stats badge */}
-                            <Badge variant="outline" className="inline-flex items-center gap-1 px-1.5 py-0.5 h-auto rounded bg-zinc-850 text-[10px] text-zinc-400 border border-zinc-800 font-medium hover:bg-zinc-850">
-                              <span>클릭 수:</span>
-                              <span className="text-emerald-400 font-bold">{link.clickCount || 0}</span>
-                            </Badge>
-                          </div>
-                        </div>
-
-                        {/* Right Buttons Actions */}
-                        <div className="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100 transition-opacity">
-                          {/* Visit Link */}
-                          <Button
-                            asChild
-                            variant="ghost"
-                            size="icon"
-                            className="p-2 w-9 h-9 rounded-lg text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/50 transition-colors"
-                            title="링크 열기"
-                          >
-                            <a
-                              href={link.targetUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              <ExternalLink className="w-4 h-4" />
-                            </a>
-                          </Button>
-                          
-                          {/* Edit Link */}
-                          <Button
-                            onClick={() => handleStartEdit(link)}
-                            variant="ghost"
-                            size="icon"
-                            className="p-2 w-9 h-9 rounded-lg text-zinc-500 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
-                            title="링크 수정"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </Button>
-
-                          {/* Delete Link */}
-                          <Button
-                            onClick={() => handleDeleteLink(link.id)}
-                            disabled={isDeleting}
-                            variant="ghost"
-                            size="icon"
-                            className="p-2 w-9 h-9 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors disabled:opacity-50"
-                            title="링크 삭제"
-                          >
-                            {isDeleting ? (
-                              <Spinner className="w-4 h-4 text-rose-400" />
-                            ) : (
-                              <Trash2 className="w-4 h-4" />
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </Card>
-                );
-              })}
-            </div>
+                    </Card>
+                  );
+                })() : null}
+              </DragOverlay>
+            </DndContext>
           )}
         </div>
       </div>

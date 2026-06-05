@@ -121,7 +121,7 @@ export default function AdminProfilePage() {
     if (!user) return;
 
     const colRef = collection(db, "users", user.uid, "links");
-    const q = query(colRef, orderBy("createdAt", "desc"));
+    const q = query(colRef, orderBy("order", "asc"));
 
     const unsubscribe = onSnapshot(
       q,
